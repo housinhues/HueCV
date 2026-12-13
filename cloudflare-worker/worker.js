@@ -28,7 +28,7 @@ function corsHeaders(origin) {
   return {
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-HouseIT-Test-Key",
+    "Access-Control-Allow-Headers": "Content-Type, X-HouseIT-Test-Key, X-HueCV-Session-ID, X-HueCV-Template",
   };
 }
 
@@ -37,6 +37,25 @@ function json(body, status, headers) {
 }
 
 const text = (v, max = 4000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+function analyticsSessionId(request) {
+  return text(request.headers.get("X-HueCV-Session-ID"), 128);
+}
+
+async function handleAnalyticsStart(request, headers) {
+  try {
+    const body = await request.json();
+    const sessionId = text(body?.sessionId, 128);
+    if (!sessionId) return json({ error: "Missing 'sessionId'" }, 400, headers);
+
+    // Keep telemetry free of CV contents and customer contact details. Worker logs
+    // provide the lightweight usage trail without requiring a separate database.
+    console.log("HueCV session started", { sessionId });
+    return json({ ok: true }, 202, headers);
+  } catch {
+    return json({ error: "Invalid request body" }, 400, headers);
+  }
+}
 
 function cleanNvidiaOcr(value) {
   return String(value || "")
@@ -675,6 +694,8 @@ async function handleRenderPdf(request, headers) {
 
   try {
     const bytes = await renderCv(cv, template, outputMode);
+    const sessionId = analyticsSessionId(request);
+    if (sessionId) console.log("HueCV CV generated", { sessionId, template, outputMode });
     const file = safe(cv.candidate.name).replace(/[^A-Za-z0-9]+/g, "_") || "cv";
     return new Response(bytes, {
       status: 200,
@@ -697,6 +718,7 @@ export default {
     if (url.pathname === "/edit") return handleEdit(request, env, headers);
     if (url.pathname === "/ocr") return handleOcr(request, env, headers);
     if (url.pathname === "/ocr-nvidia") return handleOcrNvidia(request, env, headers);
+    if (url.pathname === "/analytics/start") return handleAnalyticsStart(request, headers);
     if (url.pathname === "/render-pdf") return handleRenderPdf(request, headers);
     return json({ error: "Not found" }, 404, headers);
   },
